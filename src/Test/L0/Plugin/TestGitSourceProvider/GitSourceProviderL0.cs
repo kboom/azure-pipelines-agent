@@ -126,4 +126,59 @@ public sealed class TestPluginGitSourceProviderL0
 
         return repo;
     }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeBundleUriFetchArg_FreshFullUnfilteredClone_ReturnsBundleUriArg()
+    {
+        string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
+            new Uri("https://dev.azure.com/test/_git/myrepo"),
+            isFreshClone: true,
+            fetchDepth: 0,
+            hasExplicitFetchFilter: false);
+
+        Assert.Equal("-c fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/clone-bundle\"", arg);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeBundleUriFetchArg_RepositoryUrlWithTrailingSlash_DoesNotDoubleSlash()
+    {
+        string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
+            new Uri("https://dev.azure.com/test/_git/myrepo/"),
+            isFreshClone: true,
+            fetchDepth: 0,
+            hasExplicitFetchFilter: false);
+
+        Assert.Equal("-c fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/clone-bundle\"", arg);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeBundleUriFetchArg_NullRepositoryUrl_ReturnsNull()
+    {
+        Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
+            null,
+            isFreshClone: true,
+            fetchDepth: 0,
+            hasExplicitFetchFilter: false));
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData(false, 0, false)] // incremental workspace reuse -> bundle would re-download owned bytes
+    [InlineData(true, 5, false)]  // shallow fetch -> full-history bundle is inappropriate
+    [InlineData(true, 0, true)]   // partial/filtered clone -> bundle is unfiltered
+    public void ComputeBundleUriFetchArg_UnsupportedScenarios_ReturnNull(bool isFreshClone, int fetchDepth, bool hasExplicitFetchFilter)
+    {
+        Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
+            new Uri("https://dev.azure.com/test/_git/myrepo"),
+            isFreshClone,
+            fetchDepth,
+            hasExplicitFetchFilter));
+    }
 }

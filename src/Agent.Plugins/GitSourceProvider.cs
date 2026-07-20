@@ -224,6 +224,10 @@ namespace Agent.Plugins.Repository
         // min git version that supports sparse checkout
         protected Version _minGitVersionSupportSparseCheckout = new Version(2, 25);
 
+        // min git version whose `git fetch` honors the `fetch.bundleURI` config (client-driven
+        // bundle-uri bootstrap). `fetch.bundleURI` support landed in git 2.49.
+        protected Version _minGitVersionSupportBundleUri = new Version(2, 49);
+
         public abstract bool GitSupportUseAuthHeader(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager);
         public abstract bool GitLfsSupportUseAuthHeader(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager);
         public abstract void RequirementCheck(AgentTaskPluginExecutionContext executionContext, Pipelines.RepositoryResource repository, GitCliManager gitCommandManager);
@@ -721,7 +725,8 @@ namespace Agent.Plugins.Repository
 
             // if the folder contains a .git folder, it means the folder contains a git repo that matches the remote url and in a clean state.
             // we will run git fetch to update the repo.
-            if (!Directory.Exists(Path.Combine(targetPath, ".git")))
+            bool isFreshClone = !Directory.Exists(Path.Combine(targetPath, ".git"));
+            if (isFreshClone)
             {
                 // init git repository
                 int exitCode_init = await gitCommandManager.GitInit(executionContext, targetPath);
@@ -814,6 +819,27 @@ namespace Agent.Plugins.Repository
             var additionalFetchArgs = new List<string>();
             var additionalLfsFetchArgs = new List<string>();
             var additionalCheckoutArgs = new List<string>();
+
+            // Clone-bundle offload: on a fresh, full, unfiltered clone, bootstrap the object closure
+            // directly from the server-precomputed clone bundle in blob storage/CDN via git's native
+            // `fetch.bundleURI`. git downloads+unbundles the heavy bytes itself, then negotiates only
+            // the small delta with the AT. Strictly additive and gated (knob + git>=2.49); any
+            // unsupported path just falls back to today's full streamed fetch.
+            if (AgentKnobs.UseGitBundleUri.GetValue(executionContext).AsBoolean()
+                && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
+            {
+                string bundleUriFetchArg = ComputeBundleUriFetchArg(
+                    repositoryUrl,
+                    isFreshClone,
+                    fetchDepth,
+                    additionalFetchFilterOptions.Any());
+
+                if (!string.IsNullOrEmpty(bundleUriFetchArg))
+                {
+                    additionalFetchArgs.Add(bundleUriFetchArg);
+                    executionContext.Output($"Bootstrapping the clone from the server clone bundle ({bundleUriFetchArg}).");
+                }
+            }
 
             // Force Git to HTTP/1.1. Otherwise IIS will reject large pushes to Azure Repos due to the large content-length header
             // This is caused by these header limits - https://docs.microsoft.com/en-us/iis/configuration/system.webserver/security/requestfiltering/requestlimits/headerlimits/
@@ -1594,6 +1620,34 @@ namespace Agent.Plugins.Repository
             }
 
             return filters;
+        }
+
+        // Computes the `-c fetch.bundleURI=<repo>/clone-bundle` argument that bootstraps a clone from
+        // the server-precomputed clone bundle in blob storage, or returns null when the optimization
+        // does not apply. Kept as a pure, side-effect-free predicate so the gating is unit-testable
+        // without git/host mocks. The caller layers the runtime gates (knob + git version) on top.
+        //   - isFreshClone == false  -> incremental workspace reuse; the bundle would re-download bytes
+        //                               the workspace already has, so skip it.
+        //   - fetchDepth   >  0      -> shallow fetch; the full-history clone bundle is inappropriate.
+        //   - hasExplicitFetchFilter -> partial (blobless/treeless) clone; the bundle is unfiltered.
+        internal static string ComputeBundleUriFetchArg(
+            Uri repositoryUrl,
+            bool isFreshClone,
+            int fetchDepth,
+            bool hasExplicitFetchFilter)
+        {
+            if (repositoryUrl == null)
+            {
+                return null;
+            }
+
+            if (!isFreshClone || fetchDepth > 0 || hasExplicitFetchFilter)
+            {
+                return null;
+            }
+
+            string bundleUri = repositoryUrl.AbsoluteUri.TrimEnd('/') + "/clone-bundle";
+            return $"-c fetch.bundleURI=\"{bundleUri}\"";
         }
 
         private async Task<bool> IsPartialCloneRepository(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager, string targetPath)

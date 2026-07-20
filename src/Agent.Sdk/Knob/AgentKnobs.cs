@@ -812,6 +812,13 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AZP_AGENT_LOG_TASKNAME_IN_USERAGENT"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob UseGitBundleUri = new Knob(
+            nameof(UseGitBundleUri),
+            "When true, the checkout task bootstraps a fresh full clone from the server-precomputed clone bundle in blob storage by passing '-c fetch.bundleURI=<repo>/clone-bundle' to git fetch. Requires git >= 2.49. Ignored for shallow, filtered/partial, or incremental (workspace-reuse) fetches.",
+            new RuntimeKnobSource("AGENT_USE_GIT_BUNDLE_URI"),
+            new EnvironmentKnobSource("AGENT_USE_GIT_BUNDLE_URI"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob UseFetchFilterInCheckoutTask = new Knob(
             nameof(UseFetchFilterInCheckoutTask),
             "If true, agent will use fetch filter in checkout task.",
