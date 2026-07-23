@@ -181,4 +181,46 @@ public sealed class TestPluginGitSourceProviderL0
             fetchDepth,
             hasExplicitFetchFilter));
     }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriFetchArgs_FreshDepthOneUnfiltered_ReturnsV2HttpsArgs()
+    {
+        string args = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: 1,
+            hasExplicitFetchFilter: false);
+
+        Assert.Equal("-c protocol.version=2 -c fetch.uriprotocols=https", args);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriFetchArgs_DevFabricHttpEnabled_IncludesHttp()
+    {
+        string args = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: 1,
+            hasExplicitFetchFilter: false,
+            allowHttpForDevFabric: true);
+
+        Assert.Equal("-c protocol.version=2 -c fetch.uriprotocols=https,http", args);
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData(false, 1, false)]
+    [InlineData(true, 0, false)]
+    [InlineData(true, 2, false)]
+    [InlineData(true, 1, true)]
+    public void ComputeShallowPackfileUriFetchArgs_UnsupportedScenarios_ReturnNull(bool isFreshClone, int fetchDepth, bool hasExplicitFetchFilter)
+    {
+        Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone,
+            fetchDepth,
+            hasExplicitFetchFilter));
+    }
 }

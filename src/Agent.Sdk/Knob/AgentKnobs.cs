@@ -100,6 +100,20 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("VSTS_DISABLEFETCHPRUNETAGS"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob UseGitShallowPackfileUris = new Knob(
+            nameof(UseGitShallowPackfileUris),
+            "If true, fresh unfiltered depth-one checkouts request protocol-v2 HTTPS packfile URIs.",
+            new RuntimeKnobSource("agent.UseGitShallowPackfileUris"),
+            new EnvironmentKnobSource("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS"),
+            new BuiltInDefaultKnobSource("false"));
+
+        public static readonly Knob AllowHttpShallowPackfileUrisForDevFabric = new Knob(
+            nameof(AllowHttpShallowPackfileUrisForDevFabric),
+            "If true, depth-one packfile URI checkout also accepts HTTP for the local DevFabric Azurite emulator.",
+            new RuntimeKnobSource("agent.AllowHttpShallowPackfileUrisForDevFabric"),
+            new EnvironmentKnobSource("AGENT_ALLOW_HTTP_SHALLOW_PACKFILE_URIS_FOR_DEVFABRIC"),
+            new BuiltInDefaultKnobSource("false"));
+
         public static readonly Knob PreferGitFromPath = new Knob(
             nameof(PreferGitFromPath),
             "Determines which Git we will use on Windows. By default, we prefer the built-in portable git in the agent's externals folder, setting this to true makes the agent find git.exe from %PATH% if possible.",
