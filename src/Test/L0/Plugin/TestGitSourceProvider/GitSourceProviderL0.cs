@@ -223,4 +223,19 @@ public sealed class TestPluginGitSourceProviderL0
             fetchDepth,
             hasExplicitFetchFilter));
     }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriTagFetchSpecs_PreservesCommitRef()
+    {
+        var snapshotSpecs = new[]
+        {
+            "+5ca3401e4e6b216012d8fc191da6ef54e77f3db0:refs/remotes/origin/5ca3401e4e6b216012d8fc191da6ef54e77f3db0",
+        };
+
+        List<string> tagFetchSpecs = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriTagFetchSpecs(snapshotSpecs);
+
+        Assert.Equal(snapshotSpecs, tagFetchSpecs);
+    }
 }

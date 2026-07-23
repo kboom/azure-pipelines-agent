@@ -1121,7 +1121,7 @@ namespace Agent.Plugins.Repository
                     fetchDepth,
                     additionalFetchFilterOptions,
                     fetchTags: true,
-                    refSpec: new List<string>(),
+                    refSpec: ComputeShallowPackfileUriTagFetchSpecs(additionalFetchSpecs),
                     additionalCommandLine: string.Join(" ", additionalFetchArgs),
                     cancellationToken: cancellationToken);
                 if (exitCode_fetch != 0)
@@ -1702,6 +1702,14 @@ namespace Agent.Plugins.Repository
                 && !hasExplicitFetchFilter
                 ? $"-c protocol.version=2 -c fetch.uriprotocols=https{(allowHttpForDevFabric ? ",http" : string.Empty)}"
                 : null;
+        }
+
+        // Keep the SHA refspec in the tag fetch. --prune would otherwise remove the temporary
+        // refs/remotes/origin/<SHA> ref that checkout uses after the snapshot fetch.
+        internal static List<string> ComputeShallowPackfileUriTagFetchSpecs(
+            IEnumerable<string> snapshotFetchSpecs)
+        {
+            return snapshotFetchSpecs?.ToList() ?? new List<string>();
         }
 
         private async Task<bool> IsPartialCloneRepository(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager, string targetPath)
