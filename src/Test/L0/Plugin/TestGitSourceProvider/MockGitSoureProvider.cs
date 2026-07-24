@@ -1,4 +1,4 @@
-﻿using Agent.Plugins.Repository;
+using Agent.Plugins.Repository;
 using System.Collections.Generic;
 using System.Threading;
 using Agent.Sdk;
@@ -9,9 +9,13 @@ namespace Test.L0.Plugin.TestGitSourceProvider
 {
     public class MockGitSoureProvider : GitSourceProvider
     {
+        public MockGitCliManager GitCliManager { get; } = new MockGitCliManager();
+        public bool SupportsFetchingCommitBySha1Hash { get; set; }
+        public bool SupportsAuthHeader { get; set; }
+
         protected override GitCliManager GetCliManager(Dictionary<string, string> gitEnv = null)
         {
-            return new MockGitCliManager();
+            return GitCliManager;
         }
 
         protected override string GetWISCToken(ServiceEndpoint endpoint, AgentTaskPluginExecutionContext executionContext, CancellationToken cancellationToken)
@@ -30,12 +34,12 @@ namespace Test.L0.Plugin.TestGitSourceProvider
 
         public override bool GitSupportsFetchingCommitBySha1Hash(GitCliManager gitCommandManager)
         {
-            return false;
+            return SupportsFetchingCommitBySha1Hash;
         }
 
         public override bool GitSupportUseAuthHeader(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager)
         {
-            return false;
+            return SupportsAuthHeader;
         }
 
         public override void RequirementCheck(AgentTaskPluginExecutionContext executionContext, RepositoryResource repository, GitCliManager gitCommandManager){ }

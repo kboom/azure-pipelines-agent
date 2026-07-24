@@ -820,6 +820,9 @@ namespace Agent.Plugins.Repository
             var additionalLfsFetchArgs = new List<string>();
             var additionalCheckoutArgs = new List<string>();
             bool useShallowPackfileUris = false;
+            bool useBundleList = false;
+            bool retriedWithoutShallowPackfileUris = false;
+            string shallowPackfileUriFetchArgs = null;
 
             // Clone-bundle offload: on a fresh, full, unfiltered clone, bootstrap the object closure
             // directly from the server-precomputed clone bundle in blob storage/CDN via git's native
@@ -837,6 +840,7 @@ namespace Agent.Plugins.Repository
 
                 if (!string.IsNullOrEmpty(bundleUriFetchArg))
                 {
+                    useBundleList = true;
                     additionalFetchArgs.Add(bundleUriFetchArg);
                     executionContext.Output($"Bootstrapping the clone from the server clone bundle ({bundleUriFetchArg}).");
                 }
@@ -845,7 +849,7 @@ namespace Agent.Plugins.Repository
             if (AgentKnobs.UseGitShallowPackfileUris.GetValue(executionContext).AsBoolean()
                 && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
             {
-                string shallowPackfileUriFetchArgs = ComputeShallowPackfileUriFetchArgs(
+                shallowPackfileUriFetchArgs = ComputeShallowPackfileUriFetchArgs(
                     isFreshClone,
                     fetchDepth,
                     additionalFetchFilterOptions.Any(),
@@ -1091,11 +1095,33 @@ namespace Agent.Plugins.Repository
             }
 
             bool fetchTagsWithSnapshotFetch = fetchTags && !useShallowPackfileUris;
-            int exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, additionalFetchSpecs, string.Join(" ", additionalFetchArgs), cancellationToken);
+            string additionalFetchCommandLine = string.Join(" ", additionalFetchArgs);
+            int exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, additionalFetchSpecs, additionalFetchCommandLine, cancellationToken);
+            if (exitCode_fetch != 0 && useShallowPackfileUris)
+            {
+                retriedWithoutShallowPackfileUris = true;
+                executionContext.Warning($"Shallow packfile URI fetch failed with exit code: {exitCode_fetch}. Retrying without packfile URIs.");
+                string fallbackFetchCommandLine = string.Join(" ", additionalFetchArgs.Where(arg => !string.Equals(arg, shallowPackfileUriFetchArgs, StringComparison.Ordinal)));
+                exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, additionalFetchSpecs, fallbackFetchCommandLine, cancellationToken);
+                additionalFetchCommandLine = fallbackFetchCommandLine;
+            }
             if (exitCode_fetch != 0)
             {
+                PublishGitArtifactTelemetry(
+                    executionContext,
+                    useBundleList,
+                    useShallowPackfileUris,
+                    retriedWithoutShallowPackfileUris,
+                    succeeded: false);
                 throw new InvalidOperationException($"Git fetch failed with exit code: {exitCode_fetch}");
             }
+
+            PublishGitArtifactTelemetry(
+                executionContext,
+                useBundleList,
+                useShallowPackfileUris,
+                retriedWithoutShallowPackfileUris,
+                succeeded: true);
 
             // If checking out by commit, explicity fetch it
             // This is done as a separate fetch rather than adding an additional refspec on the proceeding fetch to prevent overriding previous behavior which may have dependencies in other tasks
@@ -1103,7 +1129,7 @@ namespace Agent.Plugins.Repository
             if (fetchByCommit && !string.IsNullOrEmpty(sourceVersion))
             {
                 List<string> commitFetchSpecs = new List<string>() { $"+{sourceVersion}" };
-                exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, commitFetchSpecs, string.Join(" ", additionalFetchArgs), cancellationToken);
+                exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, commitFetchSpecs, additionalFetchCommandLine, cancellationToken);
                 if (exitCode_fetch != 0)
                 {
                     throw new InvalidOperationException($"Git fetch failed with exit code: {exitCode_fetch}");
@@ -1122,7 +1148,7 @@ namespace Agent.Plugins.Repository
                     additionalFetchFilterOptions,
                     fetchTags: true,
                     refSpec: ComputeShallowPackfileUriTagFetchSpecs(additionalFetchSpecs),
-                    additionalCommandLine: string.Join(" ", additionalFetchArgs),
+                    additionalCommandLine: additionalFetchCommandLine,
                     cancellationToken: cancellationToken);
                 if (exitCode_fetch != 0)
                 {
@@ -1680,12 +1706,12 @@ namespace Agent.Plugins.Repository
                 return null;
             }
 
-            if (!isFreshClone || fetchDepth > 0 || hasExplicitFetchFilter)
+            if (fetchDepth > 0 || hasExplicitFetchFilter)
             {
                 return null;
             }
 
-            string bundleUri = repositoryUrl.AbsoluteUri.TrimEnd('/') + "/clone-bundle";
+            string bundleUri = repositoryUrl.AbsoluteUri.TrimEnd('/') + "/bundle-list";
             return $"-c fetch.bundleURI=\"{bundleUri}\"";
         }
 
@@ -1710,6 +1736,30 @@ namespace Agent.Plugins.Repository
             IEnumerable<string> snapshotFetchSpecs)
         {
             return snapshotFetchSpecs?.ToList() ?? new List<string>();
+        }
+
+        private static void PublishGitArtifactTelemetry(
+            AgentTaskPluginExecutionContext executionContext,
+            bool useBundleList,
+            bool useShallowPackfileUris,
+            bool retriedWithoutShallowPackfileUris,
+            bool succeeded)
+        {
+            if (!useBundleList && !useShallowPackfileUris)
+            {
+                return;
+            }
+
+            executionContext.PublishTelemetry(
+                area: "AzurePipelinesAgent",
+                feature: "GitArtifactOffload",
+                properties: new Dictionary<string, string>
+                {
+                    ["BundleListRequested"] = useBundleList.ToString(),
+                    ["ShallowPackfileUrisRequested"] = useShallowPackfileUris.ToString(),
+                    ["RetriedWithoutShallowPackfileUris"] = retriedWithoutShallowPackfileUris.ToString(),
+                    ["FetchSucceeded"] = succeeded.ToString(),
+                });
         }
 
         private async Task<bool> IsPartialCloneRepository(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager, string targetPath)
