@@ -114,6 +114,13 @@ namespace Agent.Sdk.Knob
             new EnvironmentKnobSource("AGENT_ALLOW_HTTP_SHALLOW_PACKFILE_URIS_FOR_DEVFABRIC"),
             new BuiltInDefaultKnobSource("false"));
 
+        public static readonly Knob AdditionalGitShallowPackfileUriDepths = new Knob(
+            nameof(AdditionalGitShallowPackfileUriDepths),
+            "Comma-separated additional positive fetch depths (beyond depth one) that may request protocol-v2 HTTPS packfile URIs when UseGitShallowPackfileUris is true. Empty (default) means depth-one only; depth one is always preserved. Whitespace and duplicates are accepted; any malformed, zero, negative, or overflow token disables all additional depths (depth one still applies).",
+            new RuntimeKnobSource("agent.AdditionalGitShallowPackfileUriDepths"),
+            new EnvironmentKnobSource("AGENT_ADDITIONAL_GIT_SHALLOW_PACKFILE_URI_DEPTHS"),
+            new BuiltInDefaultKnobSource(""));
+
         public static readonly Knob PreferGitFromPath = new Knob(
             nameof(PreferGitFromPath),
             "Determines which Git we will use on Windows. By default, we prefer the built-in portable git in the agent's externals folder, setting this to true makes the agent find git.exe from %PATH% if possible.",

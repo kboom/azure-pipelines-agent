@@ -252,6 +252,172 @@ public sealed class TestPluginGitSourceProviderL0
         Assert.Equal(snapshotSpecs, tagFetchSpecs);
     }
 
+    // ---- Phase 11f1: additive shallow-packfile-URI depths (depth-one is always preserved) ----
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void TryParseAdditionalShallowPackfileUriDepths_EmptyOrUnset_ReturnsTrueEmpty(string raw)
+    {
+        bool ok = Agent.Plugins.Repository.GitSourceProvider.TryParseAdditionalShallowPackfileUriDepths(raw, out HashSet<int> depths);
+
+        Assert.True(ok);
+        Assert.Empty(depths);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void TryParseAdditionalShallowPackfileUriDepths_Valid_ParsesSet()
+    {
+        bool ok = Agent.Plugins.Repository.GitSourceProvider.TryParseAdditionalShallowPackfileUriDepths("10,50", out HashSet<int> depths);
+
+        Assert.True(ok);
+        Assert.Equal(new HashSet<int> { 10, 50 }, depths);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void TryParseAdditionalShallowPackfileUriDepths_WhitespaceAndDuplicatesAndTrailingComma_Accepted()
+    {
+        bool ok = Agent.Plugins.Repository.GitSourceProvider.TryParseAdditionalShallowPackfileUriDepths(" 1 , 10 ,10, ,50, ", out HashSet<int> depths);
+
+        Assert.True(ok);
+        Assert.Equal(new HashSet<int> { 1, 10, 50 }, depths);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void TryParseAdditionalShallowPackfileUriDepths_OneTenFifty_Accepted()
+    {
+        bool ok = Agent.Plugins.Repository.GitSourceProvider.TryParseAdditionalShallowPackfileUriDepths("1,10,50", out HashSet<int> depths);
+
+        Assert.True(ok);
+        Assert.Equal(new HashSet<int> { 1, 10, 50 }, depths);
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData("abc")]
+    [InlineData("10,abc")]
+    [InlineData("0")]
+    [InlineData("10,0")]
+    [InlineData("-5")]
+    [InlineData("10,-5")]
+    [InlineData("99999999999")]
+    [InlineData("1.5")]
+    public void TryParseAdditionalShallowPackfileUriDepths_Malformed_FailsClosed(string raw)
+    {
+        bool ok = Agent.Plugins.Repository.GitSourceProvider.TryParseAdditionalShallowPackfileUriDepths(raw, out HashSet<int> depths);
+
+        Assert.False(ok);
+        Assert.Empty(depths);
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData(10)]
+    [InlineData(50)]
+    public void ComputeShallowPackfileUriFetchArgs_AdditionalAllowedDepth_ReturnsV2HttpsArgs(int fetchDepth)
+    {
+        string args = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: fetchDepth,
+            hasExplicitFetchFilter: false,
+            allowHttpForDevFabric: false,
+            additionalAllowedDepths: new HashSet<int> { 10, 50 });
+
+        Assert.Equal("-c protocol.version=2 -c fetch.uriprotocols=https", args);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriFetchArgs_AdditionalDepthWithDevFabricHttp_IncludesHttp()
+    {
+        string args = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: 10,
+            hasExplicitFetchFilter: false,
+            allowHttpForDevFabric: true,
+            additionalAllowedDepths: new HashSet<int> { 10, 50 });
+
+        Assert.Equal("-c protocol.version=2 -c fetch.uriprotocols=https,http", args);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriFetchArgs_DepthOne_AlwaysEligibleEvenWithEmptyAdditionalSet()
+    {
+        string args = Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: 1,
+            hasExplicitFetchFilter: false,
+            allowHttpForDevFabric: false,
+            additionalAllowedDepths: new HashSet<int>());
+
+        Assert.Equal("-c protocol.version=2 -c fetch.uriprotocols=https", args);
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    // Non-allowlisted depth, fresh=false, and explicit filter all decline at additional depths.
+    [InlineData(true, 25, false)]
+    [InlineData(false, 10, false)]
+    [InlineData(true, 10, true)]
+    public void ComputeShallowPackfileUriFetchArgs_AdditionalDepthUnsupportedScenarios_ReturnNull(bool isFreshClone, int fetchDepth, bool hasExplicitFetchFilter)
+    {
+        Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone,
+            fetchDepth,
+            hasExplicitFetchFilter,
+            allowHttpForDevFabric: false,
+            additionalAllowedDepths: new HashSet<int> { 10, 50 }));
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeShallowPackfileUriFetchArgs_AdditionalDepthWithoutAllowlist_ReturnsNull()
+    {
+        Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeShallowPackfileUriFetchArgs(
+            isFreshClone: true,
+            fetchDepth: 10,
+            hasExplicitFetchFilter: false));
+    }
+
+    [Theory]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [InlineData(false, true, 1)]
+    [InlineData(true, false, 10)]
+    [InlineData(false, true, 50)]
+    public void BuildGitArtifactTelemetryProperties_IncludesFetchDepthAndTruth(bool retried, bool succeeded, int fetchDepth)
+    {
+        Dictionary<string, string> props = Agent.Plugins.Repository.GitSourceProvider.BuildGitArtifactTelemetryProperties(
+            useBundleList: false,
+            useShallowPackfileUris: true,
+            retriedWithoutShallowPackfileUris: retried,
+            succeeded: succeeded,
+            fetchDepth: fetchDepth);
+
+        Assert.Equal(fetchDepth.ToString(System.Globalization.CultureInfo.InvariantCulture), props["FetchDepth"]);
+        Assert.Equal(retried.ToString(), props["RetriedWithoutShallowPackfileUris"]);
+        Assert.Equal(succeeded.ToString(), props["FetchSucceeded"]);
+        Assert.Equal("True", props["ShallowPackfileUrisRequested"]);
+        Assert.Equal("False", props["BundleListRequested"]);
+    }
+
+
     [Fact]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
@@ -371,6 +537,144 @@ public sealed class TestPluginGitSourceProviderL0
 
             Assert.Single(gitSourceProvider.GitCliManager.GitFetchCalls);
             Assert.DoesNotContain("protocol.version=2", gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_AdditionalDepthAllowed_RequestsUriArgsRetryKeepsDepthAndTelemetryHasFetchDepth()
+    {
+        using TestHostContext hc = new(this);
+        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        Mock<ArgUtilInstanced> argUtilInstanced = new Mock<ArgUtilInstanced>()
+        {
+            CallBase = true
+        };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            tc.Variables.Add("agent.AdditionalGitShallowPackfileUriDepths", "10,50");
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "10";
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchTags] = "true";
+            tc.Endpoints.Add(new ServiceEndpoint()
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization()
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            const string sourceVersion = "5ca3401e4e6b216012d8fc191da6ef54e77f3db0";
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+            repository.Version = sourceVersion;
+
+            MockGitSoureProvider gitSourceProvider = new()
+            {
+                SupportsFetchingCommitBySha1Hash = true,
+                SupportsAuthHeader = true
+            };
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(1);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
+
+            await gitSourceProvider.GetSourceAsync(tc, repository, System.Threading.CancellationToken.None);
+
+            string initialFetch = gitSourceProvider.GitCliManager.GitFetchCalls[0];
+            string fallbackFetch = gitSourceProvider.GitCliManager.GitFetchCalls[1];
+            // depth 10 is additionally allowed, so the initial fetch requests packfile URIs at depth 10.
+            Assert.Contains("-c protocol.version=2 -c fetch.uriprotocols=https", initialFetch);
+            Assert.Contains(",origin,10,", initialFetch);
+            // fallback removes only the URI config and keeps the same fetch depth.
+            Assert.DoesNotContain("fetch.uriprotocols=https", fallbackFetch);
+            Assert.DoesNotContain("protocol.version=2", fallbackFetch);
+            Assert.Contains(",origin,10,", fallbackFetch);
+
+            // GitArtifactOffload telemetry carries FetchDepth end-to-end (exact truth covered by the pure builder test).
+            // The trace file is still open for writing by the host listener, so open it with shared read/write.
+            string traceText;
+            using (var traceStream = new FileStream(hc.TraceFileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var traceReader = new StreamReader(traceStream))
+            {
+                traceText = traceReader.ReadToEnd();
+            }
+            Assert.Contains("GitArtifactOffload", traceText);
+            Assert.Contains("FetchDepth", traceText);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_AdditionalDepthNotAllowed_StaysOrdinaryNoUriArgs()
+    {
+        using TestHostContext hc = new(this);
+        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        Mock<ArgUtilInstanced> argUtilInstanced = new Mock<ArgUtilInstanced>()
+        {
+            CallBase = true
+        };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            // No AdditionalGitShallowPackfileUriDepths => depth-one only; depth 10 stays ordinary.
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "10";
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchTags] = "false";
+            tc.Endpoints.Add(new ServiceEndpoint()
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization()
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+
+            MockGitSoureProvider gitSourceProvider = new();
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
+
+            await gitSourceProvider.GetSourceAsync(tc, repository, System.Threading.CancellationToken.None);
+
+            Assert.DoesNotContain("fetch.uriprotocols=https", gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.DoesNotContain("protocol.version=2", gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.Contains(",origin,10,", gitSourceProvider.GitCliManager.GitFetchCalls[0]);
         }
         finally
         {

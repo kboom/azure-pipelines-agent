@@ -5,6 +5,7 @@ using Microsoft.TeamFoundation.Build.WebApi;
 using Pipelines = Microsoft.TeamFoundation.DistributedTask.Pipelines;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.IO;
@@ -849,17 +850,27 @@ namespace Agent.Plugins.Repository
             if (AgentKnobs.UseGitShallowPackfileUris.GetValue(executionContext).AsBoolean()
                 && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
             {
+                string additionalDepthsRaw = AgentKnobs.AdditionalGitShallowPackfileUriDepths.GetValue(executionContext).AsString();
+                if (!TryParseAdditionalShallowPackfileUriDepths(additionalDepthsRaw, out HashSet<int> additionalAllowedDepths))
+                {
+                    executionContext.Warning($"Ignoring malformed '{AgentKnobs.AdditionalGitShallowPackfileUriDepths.Name}' value '{additionalDepthsRaw}'; only depth-one shallow packfile URIs are enabled.");
+                    additionalAllowedDepths = new HashSet<int>();
+                }
+
+                bool allowHttpForDevFabric = AgentKnobs.AllowHttpShallowPackfileUrisForDevFabric.GetValue(executionContext).AsBoolean();
                 shallowPackfileUriFetchArgs = ComputeShallowPackfileUriFetchArgs(
                     isFreshClone,
                     fetchDepth,
                     additionalFetchFilterOptions.Any(),
-                    AgentKnobs.AllowHttpShallowPackfileUrisForDevFabric.GetValue(executionContext).AsBoolean());
+                    allowHttpForDevFabric,
+                    additionalAllowedDepths);
 
                 if (!string.IsNullOrEmpty(shallowPackfileUriFetchArgs))
                 {
                     useShallowPackfileUris = true;
                     additionalFetchArgs.Add(shallowPackfileUriFetchArgs);
-                    executionContext.Output("Requesting HTTPS packfile URIs for the depth-one shallow checkout.");
+                    string uriSchemes = allowHttpForDevFabric ? "HTTPS/HTTP" : "HTTPS";
+                    executionContext.Output($"Requesting {uriSchemes} packfile URIs for the depth-{fetchDepth} shallow checkout.");
                 }
             }
 
@@ -1112,7 +1123,8 @@ namespace Agent.Plugins.Repository
                     useBundleList,
                     useShallowPackfileUris,
                     retriedWithoutShallowPackfileUris,
-                    succeeded: false);
+                    succeeded: false,
+                    fetchDepth);
                 throw new InvalidOperationException($"Git fetch failed with exit code: {exitCode_fetch}");
             }
 
@@ -1121,7 +1133,8 @@ namespace Agent.Plugins.Repository
                 useBundleList,
                 useShallowPackfileUris,
                 retriedWithoutShallowPackfileUris,
-                succeeded: true);
+                succeeded: true,
+                fetchDepth);
 
             // If checking out by commit, explicity fetch it
             // This is done as a separate fetch rather than adding an additional refspec on the proceeding fetch to prevent overriding previous behavior which may have dependencies in other tasks
@@ -1721,13 +1734,57 @@ namespace Agent.Plugins.Repository
             bool isFreshClone,
             int fetchDepth,
             bool hasExplicitFetchFilter,
-            bool allowHttpForDevFabric = false)
+            bool allowHttpForDevFabric = false,
+            HashSet<int> additionalAllowedDepths = null)
         {
             return isFreshClone
-                && fetchDepth == 1
+                && IsShallowPackfileUriDepthAllowed(fetchDepth, additionalAllowedDepths)
                 && !hasExplicitFetchFilter
                 ? $"-c protocol.version=2 -c fetch.uriprotocols=https{(allowHttpForDevFabric ? ",http" : string.Empty)}"
                 : null;
+        }
+
+        // Depth one always requests packfile URIs (the shipped, default behavior). Additional depths are
+        // opt-in and additive - never a replacement allowlist - so depth one can never be disabled by
+        // configuration. See AgentKnobs.AdditionalGitShallowPackfileUriDepths.
+        internal static bool IsShallowPackfileUriDepthAllowed(int fetchDepth, HashSet<int> additionalAllowedDepths)
+        {
+            return fetchDepth == 1
+                || (additionalAllowedDepths != null && additionalAllowedDepths.Contains(fetchDepth));
+        }
+
+        // Parses the comma-separated additional-depths knob into a set of positive depths. Whitespace and
+        // duplicates are tolerated and empty tokens (e.g. a trailing comma) are skipped. A single malformed,
+        // zero, negative, or overflowing token fails closed for ALL additional depths (returns false with an
+        // empty set) rather than silently accepting a partial configuration; the caller warns once and depth
+        // one still applies. A null/blank input is not malformed - it is the depth-one-only default.
+        internal static bool TryParseAdditionalShallowPackfileUriDepths(string raw, out HashSet<int> depths)
+        {
+            depths = new HashSet<int>();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return true;
+            }
+
+            foreach (string token in raw.Split(','))
+            {
+                string trimmed = token.Trim();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
+                    || value <= 0)
+                {
+                    depths.Clear();
+                    return false;
+                }
+
+                depths.Add(value);
+            }
+
+            return true;
         }
 
         // Keep the SHA refspec in the tag fetch. --prune would otherwise remove the temporary
@@ -1743,7 +1800,8 @@ namespace Agent.Plugins.Repository
             bool useBundleList,
             bool useShallowPackfileUris,
             bool retriedWithoutShallowPackfileUris,
-            bool succeeded)
+            bool succeeded,
+            int fetchDepth)
         {
             if (!useBundleList && !useShallowPackfileUris)
             {
@@ -1753,13 +1811,31 @@ namespace Agent.Plugins.Repository
             executionContext.PublishTelemetry(
                 area: "AzurePipelinesAgent",
                 feature: "GitArtifactOffload",
-                properties: new Dictionary<string, string>
-                {
-                    ["BundleListRequested"] = useBundleList.ToString(),
-                    ["ShallowPackfileUrisRequested"] = useShallowPackfileUris.ToString(),
-                    ["RetriedWithoutShallowPackfileUris"] = retriedWithoutShallowPackfileUris.ToString(),
-                    ["FetchSucceeded"] = succeeded.ToString(),
-                });
+                properties: BuildGitArtifactTelemetryProperties(
+                    useBundleList,
+                    useShallowPackfileUris,
+                    retriedWithoutShallowPackfileUris,
+                    succeeded,
+                    fetchDepth));
+        }
+
+        // Pure builder for the GitArtifactOffload telemetry payload. FetchDepth is included so additional-depth
+        // traffic is attributable; all existing fields/semantics are preserved.
+        internal static Dictionary<string, string> BuildGitArtifactTelemetryProperties(
+            bool useBundleList,
+            bool useShallowPackfileUris,
+            bool retriedWithoutShallowPackfileUris,
+            bool succeeded,
+            int fetchDepth)
+        {
+            return new Dictionary<string, string>
+            {
+                ["BundleListRequested"] = useBundleList.ToString(),
+                ["ShallowPackfileUrisRequested"] = useShallowPackfileUris.ToString(),
+                ["RetriedWithoutShallowPackfileUris"] = retriedWithoutShallowPackfileUris.ToString(),
+                ["FetchSucceeded"] = succeeded.ToString(),
+                ["FetchDepth"] = fetchDepth.ToString(CultureInfo.InvariantCulture),
+            };
         }
 
         private async Task<bool> IsPartialCloneRepository(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager, string targetPath)
