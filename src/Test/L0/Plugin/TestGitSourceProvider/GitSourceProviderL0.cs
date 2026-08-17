@@ -417,6 +417,46 @@ public sealed class TestPluginGitSourceProviderL0
         Assert.Equal("False", props["BundleListRequested"]);
     }
 
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void BuildGitArtifactTelemetryProperties_EmitsRepositoryAttributionOnlyForAzureReposGuid()
+    {
+        Dictionary<string, string> azureRepos = Agent.Plugins.Repository.GitSourceProvider.BuildGitArtifactTelemetryProperties(
+            useBundleList: false,
+            useShallowPackfileUris: true,
+            retriedWithoutShallowPackfileUris: false,
+            succeeded: true,
+            fetchDepth: 10,
+            repositoryType: Pipelines.RepositoryTypes.Git,
+            repositoryId: "{05BBFF1A-AC43-4A40-A1C1-99F4E17E61DD}");
+
+        Assert.Equal(Pipelines.RepositoryTypes.Git, azureRepos["RepositoryType"]);
+        Assert.Equal("05bbff1a-ac43-4a40-a1c1-99f4e17e61dd", azureRepos["RepositoryId"]);
+
+        Dictionary<string, string> externalGuid = Agent.Plugins.Repository.GitSourceProvider.BuildGitArtifactTelemetryProperties(
+            useBundleList: false,
+            useShallowPackfileUris: true,
+            retriedWithoutShallowPackfileUris: false,
+            succeeded: true,
+            fetchDepth: 10,
+            repositoryType: Pipelines.RepositoryTypes.GitHub,
+            repositoryId: "05bbff1a-ac43-4a40-a1c1-99f4e17e61dd");
+
+        Assert.Equal(Pipelines.RepositoryTypes.GitHub, externalGuid["RepositoryType"]);
+        Assert.False(externalGuid.ContainsKey("RepositoryId"));
+
+        Dictionary<string, string> emptyGuid = Agent.Plugins.Repository.GitSourceProvider.BuildGitArtifactTelemetryProperties(
+            useBundleList: false,
+            useShallowPackfileUris: true,
+            retriedWithoutShallowPackfileUris: false,
+            succeeded: true,
+            fetchDepth: 10,
+            repositoryType: Pipelines.RepositoryTypes.Git,
+            repositoryId: Guid.Empty.ToString());
+
+        Assert.False(emptyGuid.ContainsKey("RepositoryId"));
+    }
 
     [Fact]
     [Trait("Level", "L0")]

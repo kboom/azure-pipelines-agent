@@ -1124,7 +1124,8 @@ namespace Agent.Plugins.Repository
                     useShallowPackfileUris,
                     retriedWithoutShallowPackfileUris,
                     succeeded: false,
-                    fetchDepth);
+                    fetchDepth,
+                    repository);
                 throw new InvalidOperationException($"Git fetch failed with exit code: {exitCode_fetch}");
             }
 
@@ -1134,7 +1135,8 @@ namespace Agent.Plugins.Repository
                 useShallowPackfileUris,
                 retriedWithoutShallowPackfileUris,
                 succeeded: true,
-                fetchDepth);
+                fetchDepth,
+                repository);
 
             // If checking out by commit, explicity fetch it
             // This is done as a separate fetch rather than adding an additional refspec on the proceeding fetch to prevent overriding previous behavior which may have dependencies in other tasks
@@ -1801,7 +1803,8 @@ namespace Agent.Plugins.Repository
             bool useShallowPackfileUris,
             bool retriedWithoutShallowPackfileUris,
             bool succeeded,
-            int fetchDepth)
+            int fetchDepth,
+            Pipelines.RepositoryResource repository)
         {
             if (!useBundleList && !useShallowPackfileUris)
             {
@@ -1816,7 +1819,9 @@ namespace Agent.Plugins.Repository
                     useShallowPackfileUris,
                     retriedWithoutShallowPackfileUris,
                     succeeded,
-                    fetchDepth));
+                    fetchDepth,
+                    repository?.Type,
+                    repository?.Id));
         }
 
         // Pure builder for the GitArtifactOffload telemetry payload. FetchDepth is included so additional-depth
@@ -1826,9 +1831,11 @@ namespace Agent.Plugins.Repository
             bool useShallowPackfileUris,
             bool retriedWithoutShallowPackfileUris,
             bool succeeded,
-            int fetchDepth)
+            int fetchDepth,
+            string repositoryType = null,
+            string repositoryId = null)
         {
-            return new Dictionary<string, string>
+            Dictionary<string, string> properties = new Dictionary<string, string>
             {
                 ["BundleListRequested"] = useBundleList.ToString(),
                 ["ShallowPackfileUrisRequested"] = useShallowPackfileUris.ToString(),
@@ -1836,6 +1843,20 @@ namespace Agent.Plugins.Repository
                 ["FetchSucceeded"] = succeeded.ToString(),
                 ["FetchDepth"] = fetchDepth.ToString(CultureInfo.InvariantCulture),
             };
+
+            if (!string.IsNullOrEmpty(repositoryType))
+            {
+                properties["RepositoryType"] = repositoryType;
+            }
+
+            if (string.Equals(repositoryType, Pipelines.RepositoryTypes.Git, StringComparison.OrdinalIgnoreCase)
+                && Guid.TryParse(repositoryId, out Guid parsedRepositoryId)
+                && parsedRepositoryId != Guid.Empty)
+            {
+                properties["RepositoryId"] = parsedRepositoryId.ToString("D");
+            }
+
+            return properties;
         }
 
         private async Task<bool> IsPartialCloneRepository(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager, string targetPath)
