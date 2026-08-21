@@ -721,4 +721,64 @@ public sealed class TestPluginGitSourceProviderL0
             ArgUtil.ArgUtilInstance = originalArgUtilInstance;
         }
     }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_NonAzureReposOrigin_DoesNotRequestShallowPackfileUris()
+    {
+        using TestHostContext hc = new(this);
+        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        var argUtilInstanced = new Mock<ArgUtilInstanced> { CallBase = true };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "1";
+            tc.Endpoints.Add(new ServiceEndpoint
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Type = Pipelines.RepositoryTypes.GitHub;
+            repository.Url = new Uri("https://github.com/contoso/myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+
+            var gitSourceProvider = new MockGitSoureProvider();
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
+
+            await gitSourceProvider.GetSourceAsync(
+                tc,
+                repository,
+                System.Threading.CancellationToken.None);
+
+            Assert.DoesNotContain(
+                "fetch.uriprotocols=https",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.DoesNotContain(
+                "protocol.version=2",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
 }

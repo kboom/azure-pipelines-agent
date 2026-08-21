@@ -847,7 +847,8 @@ namespace Agent.Plugins.Repository
                 }
             }
 
-            if (AgentKnobs.UseGitShallowPackfileUris.GetValue(executionContext).AsBoolean()
+            if (repository.Type == Pipelines.RepositoryTypes.Git
+                && AgentKnobs.UseGitShallowPackfileUris.GetValue(executionContext).AsBoolean()
                 && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
             {
                 string additionalDepthsRaw = AgentKnobs.AdditionalGitShallowPackfileUriDepths.GetValue(executionContext).AsString();
