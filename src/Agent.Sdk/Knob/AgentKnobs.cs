@@ -103,21 +103,21 @@ namespace Agent.Sdk.Knob
         public static readonly Knob UseGitShallowPackfileUris = new Knob(
             nameof(UseGitShallowPackfileUris),
             "If true, fresh unfiltered depth-one checkouts request protocol-v2 HTTPS packfile URIs.",
-            new RuntimeKnobSource("agent.UseGitShallowPackfileUris"),
+            new RuntimeKnobSource("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS"),
             new EnvironmentKnobSource("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS"),
             new BuiltInDefaultKnobSource("false"));
 
         public static readonly Knob AllowHttpShallowPackfileUrisForDevFabric = new Knob(
             nameof(AllowHttpShallowPackfileUrisForDevFabric),
             "If true, depth-one packfile URI checkout also accepts HTTP for the local DevFabric Azurite emulator.",
-            new RuntimeKnobSource("agent.AllowHttpShallowPackfileUrisForDevFabric"),
+            new RuntimeKnobSource("AGENT_ALLOW_HTTP_SHALLOW_PACKFILE_URIS_FOR_DEVFABRIC"),
             new EnvironmentKnobSource("AGENT_ALLOW_HTTP_SHALLOW_PACKFILE_URIS_FOR_DEVFABRIC"),
             new BuiltInDefaultKnobSource("false"));
 
         public static readonly Knob AdditionalGitShallowPackfileUriDepths = new Knob(
             nameof(AdditionalGitShallowPackfileUriDepths),
             "Comma-separated additional positive fetch depths (beyond depth one) that may request protocol-v2 HTTPS packfile URIs when UseGitShallowPackfileUris is true. Empty (default) means depth-one only; depth one is always preserved. Whitespace and duplicates are accepted; any malformed, zero, negative, or overflow token disables all additional depths (depth one still applies).",
-            new RuntimeKnobSource("agent.AdditionalGitShallowPackfileUriDepths"),
+            new RuntimeKnobSource("AGENT_ADDITIONAL_GIT_SHALLOW_PACKFILE_URI_DEPTHS"),
             new EnvironmentKnobSource("AGENT_ADDITIONAL_GIT_SHALLOW_PACKFILE_URI_DEPTHS"),
             new BuiltInDefaultKnobSource(""));
 
@@ -835,7 +835,7 @@ namespace Agent.Sdk.Knob
 
         public static readonly Knob UseGitBundleUri = new Knob(
             nameof(UseGitBundleUri),
-            "When true, the checkout task bootstraps a fresh full clone from the server-precomputed clone bundle in blob storage by passing '-c fetch.bundleURI=<repo>/clone-bundle' to git fetch. Requires git >= 2.49. Ignored for shallow, filtered/partial, or incremental (workspace-reuse) fetches.",
+            "When true, Azure Repos full-history checkouts bootstrap from the server-precomputed clone bundle in blob storage by passing '-c fetch.bundleURI=<repo>/clone-bundle' to git fetch. Requires git >= 2.49. Ignored for shallow or filtered/partial fetches.",
             new RuntimeKnobSource("AGENT_USE_GIT_BUNDLE_URI"),
             new EnvironmentKnobSource("AGENT_USE_GIT_BUNDLE_URI"),
             new BuiltInDefaultKnobSource("false"));

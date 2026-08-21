@@ -824,18 +824,23 @@ namespace Agent.Plugins.Repository
             bool useBundleList = false;
             bool retriedWithoutShallowPackfileUris = false;
             string shallowPackfileUriFetchArgs = null;
+            Uri credentialFreeRepositoryUrl = GetCredentialFreeRepositoryUri(repositoryUrl);
+            string repositoryConfigPrefix = $"http.{credentialFreeRepositoryUrl.AbsoluteUri.TrimEnd('/')}";
 
-            // Clone-bundle offload: on a fresh, full, unfiltered clone, bootstrap the object closure
+            // Clone-bundle offload: on an Azure Repos full, unfiltered fetch, bootstrap the object closure
             // directly from the server-precomputed clone bundle in blob storage/CDN via git's native
             // `fetch.bundleURI`. git downloads+unbundles the heavy bytes itself, then negotiates only
             // the small delta with the AT. Strictly additive and gated (knob + git>=2.49); any
             // unsupported path just falls back to today's full streamed fetch.
-            if (AgentKnobs.UseGitBundleUri.GetValue(executionContext).AsBoolean()
+            if (string.Equals(
+                    repository.Type,
+                    Pipelines.RepositoryTypes.Git,
+                    StringComparison.OrdinalIgnoreCase)
+                && AgentKnobs.UseGitBundleUri.GetValue(executionContext).AsBoolean()
                 && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
             {
                 string bundleUriFetchArg = ComputeBundleUriFetchArg(
-                    repositoryUrl,
-                    isFreshClone,
+                    credentialFreeRepositoryUrl,
                     fetchDepth,
                     additionalFetchFilterOptions.Any());
 
@@ -843,11 +848,15 @@ namespace Agent.Plugins.Repository
                 {
                     useBundleList = true;
                     additionalFetchArgs.Add(bundleUriFetchArg);
+                    additionalFetchArgs.Add($"-c {repositoryConfigPrefix}.followRedirects=true");
                     executionContext.Output($"Bootstrapping the clone from the server clone bundle ({bundleUriFetchArg}).");
                 }
             }
 
-            if (repository.Type == Pipelines.RepositoryTypes.Git
+            if (string.Equals(
+                    repository.Type,
+                    Pipelines.RepositoryTypes.Git,
+                    StringComparison.OrdinalIgnoreCase)
                 && AgentKnobs.UseGitShallowPackfileUris.GetValue(executionContext).AsBoolean()
                 && gitCommandManager.EnsureGitVersion(_minGitVersionSupportBundleUri, throwOnNotMatch: false))
             {
@@ -889,7 +898,9 @@ namespace Agent.Plugins.Repository
                 // as long 2.9 git exist, VSTS repo, TFS repo and Github repo will use this to handle auth challenge.
                 if (gitSupportAuthHeader)
                 {
-                    string configKey = "http.extraheader";
+                    string configKey = useBundleList || useShallowPackfileUris
+                        ? $"{repositoryConfigPrefix}.extraheader"
+                        : "http.extraheader";
                     string args = ComposeGitArgs(executionContext, gitCommandManager, configKey, username, password, useBearerAuthType);
                     additionalFetchArgs.Add(args);
 
@@ -1703,17 +1714,14 @@ namespace Agent.Plugins.Repository
             return filters;
         }
 
-        // Computes the `-c fetch.bundleURI=<repo>/clone-bundle` argument that bootstraps a clone from
-        // the server-precomputed clone bundle in blob storage, or returns null when the optimization
-        // does not apply. Kept as a pure, side-effect-free predicate so the gating is unit-testable
-        // without git/host mocks. The caller layers the runtime gates (knob + git version) on top.
-        //   - isFreshClone == false  -> incremental workspace reuse; the bundle would re-download bytes
-        //                               the workspace already has, so skip it.
+        // Computes the `-c fetch.bundleURI=<repo>/bundle-list` argument that bootstraps a full fetch
+        // from server-precomputed bundles in blob storage, or returns null when the optimization does
+        // not apply. Kept as a pure predicate so the gating is unit-testable without git/host mocks.
+        // The caller layers the runtime gates (Azure Repos, knob, and git version) on top.
         //   - fetchDepth   >  0      -> shallow fetch; the full-history clone bundle is inappropriate.
         //   - hasExplicitFetchFilter -> partial (blobless/treeless) clone; the bundle is unfiltered.
         internal static string ComputeBundleUriFetchArg(
             Uri repositoryUrl,
-            bool isFreshClone,
             int fetchDepth,
             bool hasExplicitFetchFilter)
         {
@@ -1727,8 +1735,25 @@ namespace Agent.Plugins.Repository
                 return null;
             }
 
-            string bundleUri = repositoryUrl.AbsoluteUri.TrimEnd('/') + "/bundle-list";
+            string bundleUri = GetCredentialFreeRepositoryUri(repositoryUrl)
+                .AbsoluteUri
+                .TrimEnd('/') + "/bundle-list";
             return $"-c fetch.bundleURI=\"{bundleUri}\"";
+        }
+
+        internal static Uri GetCredentialFreeRepositoryUri(Uri repositoryUrl)
+        {
+            if (repositoryUrl == null)
+            {
+                return null;
+            }
+
+            UriBuilder builder = new UriBuilder(repositoryUrl)
+            {
+                UserName = string.Empty,
+                Password = string.Empty
+            };
+            return builder.Uri;
         }
 
         // Packfile URIs are negotiated in protocol v2 after the server sees the exact shallow want.

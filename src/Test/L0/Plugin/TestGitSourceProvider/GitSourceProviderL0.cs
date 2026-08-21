@@ -130,11 +130,10 @@ public sealed class TestPluginGitSourceProviderL0
     [Fact]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
-    public void ComputeBundleUriFetchArg_FreshFullUnfilteredClone_ReturnsBundleUriArg()
+    public void ComputeBundleUriFetchArg_FullUnfilteredFetch_ReturnsBundleUriArg()
     {
         string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
             new Uri("https://dev.azure.com/test/_git/myrepo"),
-            isFreshClone: true,
             fetchDepth: 0,
             hasExplicitFetchFilter: false);
 
@@ -148,11 +147,25 @@ public sealed class TestPluginGitSourceProviderL0
     {
         string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
             new Uri("https://dev.azure.com/test/_git/myrepo/"),
-            isFreshClone: true,
             fetchDepth: 0,
             hasExplicitFetchFilter: false);
 
         Assert.Equal("-c fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/bundle-list\"", arg);
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    public void ComputeBundleUriFetchArg_RepositoryUrlWithUserInfo_RemovesUserInfo()
+    {
+        string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
+            new Uri("https://build@dev.azure.com/test/_git/myrepo"),
+            fetchDepth: 0,
+            hasExplicitFetchFilter: false);
+
+        Assert.Equal(
+            "-c fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/bundle-list\"",
+            arg);
     }
 
     [Fact]
@@ -162,7 +175,6 @@ public sealed class TestPluginGitSourceProviderL0
     {
         Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
             null,
-            isFreshClone: true,
             fetchDepth: 0,
             hasExplicitFetchFilter: false));
     }
@@ -170,29 +182,14 @@ public sealed class TestPluginGitSourceProviderL0
     [Theory]
     [Trait("Level", "L0")]
     [Trait("Category", "Plugin")]
-    [InlineData(true, 5, false)]  // shallow fetch -> full-history bundle is inappropriate
-    [InlineData(true, 0, true)]   // partial/filtered clone -> bundle is unfiltered
-    public void ComputeBundleUriFetchArg_UnsupportedScenarios_ReturnNull(bool isFreshClone, int fetchDepth, bool hasExplicitFetchFilter)
+    [InlineData(5, false)]  // shallow fetch -> full-history bundle is inappropriate
+    [InlineData(0, true)]   // partial/filtered clone -> bundle is unfiltered
+    public void ComputeBundleUriFetchArg_UnsupportedScenarios_ReturnNull(int fetchDepth, bool hasExplicitFetchFilter)
     {
         Assert.Null(Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
             new Uri("https://dev.azure.com/test/_git/myrepo"),
-            isFreshClone,
             fetchDepth,
             hasExplicitFetchFilter));
-    }
-
-    [Fact]
-    [Trait("Level", "L0")]
-    [Trait("Category", "Plugin")]
-    public void ComputeBundleUriFetchArg_FullHistoryWorkspaceFetch_ReturnsBundleListArg()
-    {
-        string arg = Agent.Plugins.Repository.GitSourceProvider.ComputeBundleUriFetchArg(
-            new Uri("https://dev.azure.com/test/_git/myrepo"),
-            isFreshClone: false,
-            fetchDepth: 0,
-            hasExplicitFetchFilter: false);
-
-        Assert.Equal("-c fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/bundle-list\"", arg);
     }
 
     [Fact]
@@ -481,7 +478,7 @@ public sealed class TestPluginGitSourceProviderL0
             ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
             tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
             tc.Variables.Add("agent.workfolder", "agentworkfolder");
-            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            tc.Variables.Add("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS", "true");
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "1";
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchTags] = "true";
             tc.Endpoints.Add(new ServiceEndpoint()
@@ -519,7 +516,13 @@ public sealed class TestPluginGitSourceProviderL0
             Assert.DoesNotContain("fetch.uriprotocols=https", fallbackFetch);
             Assert.Equal(initialFetch.Replace("-c protocol.version=2 -c fetch.uriprotocols=https ", string.Empty), fallbackFetch);
             Assert.Contains($",False,+{sourceVersion}:refs/remotes/origin/{sourceVersion}", initialFetch);
-            Assert.Contains("http.extraheader", fallbackFetch);
+            Assert.Contains(
+                "http.https://dev.azure.com/test/_git/myrepo.extraheader",
+                initialFetch);
+            Assert.Contains(
+                "http.https://dev.azure.com/test/_git/myrepo.extraheader",
+                fallbackFetch);
+            Assert.DoesNotContain("--config-env=http.extraheader=", initialFetch);
             Assert.DoesNotContain("fetch.uriprotocols=https", gitSourceProvider.GitCliManager.GitFetchCalls[2]);
             Assert.Contains($",True,+{sourceVersion}:refs/remotes/origin/{sourceVersion}", gitSourceProvider.GitCliManager.GitFetchCalls[3]);
             Assert.DoesNotContain("fetch.uriprotocols=https", gitSourceProvider.GitCliManager.GitFetchCalls[3]);
@@ -607,8 +610,8 @@ public sealed class TestPluginGitSourceProviderL0
             ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
             tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
             tc.Variables.Add("agent.workfolder", "agentworkfolder");
-            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
-            tc.Variables.Add("agent.AdditionalGitShallowPackfileUriDepths", "10,50");
+            tc.Variables.Add("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS", "true");
+            tc.Variables.Add("AGENT_ADDITIONAL_GIT_SHALLOW_PACKFILE_URI_DEPTHS", "10,50");
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "10";
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchTags] = "true";
             tc.Endpoints.Add(new ServiceEndpoint()
@@ -688,7 +691,7 @@ public sealed class TestPluginGitSourceProviderL0
             ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
             tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
             tc.Variables.Add("agent.workfolder", "agentworkfolder");
-            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            tc.Variables.Add("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS", "true");
             // No AdditionalGitShallowPackfileUriDepths => depth-one only; depth 10 stays ordinary.
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "10";
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchTags] = "false";
@@ -742,7 +745,7 @@ public sealed class TestPluginGitSourceProviderL0
             ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
             tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
             tc.Variables.Add("agent.workfolder", "agentworkfolder");
-            tc.Variables.Add("agent.UseGitShallowPackfileUris", "true");
+            tc.Variables.Add("AGENT_USE_GIT_SHALLOW_PACKFILE_URIS", "true");
             tc.Inputs[Pipelines.PipelineConstants.CheckoutTaskInputs.FetchDepth] = "1";
             tc.Endpoints.Add(new ServiceEndpoint
             {
@@ -760,7 +763,10 @@ public sealed class TestPluginGitSourceProviderL0
             repository.Url = new Uri("https://github.com/contoso/myrepo");
             repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
 
-            var gitSourceProvider = new MockGitSoureProvider();
+            MockGitSoureProvider gitSourceProvider = new()
+            {
+                SupportsAuthHeader = true
+            };
             gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
             gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
 
@@ -774,6 +780,137 @@ public sealed class TestPluginGitSourceProviderL0
                 gitSourceProvider.GitCliManager.GitFetchCalls[0]);
             Assert.DoesNotContain(
                 "protocol.version=2",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_NonAzureReposOrigin_DoesNotRequestBundleUri()
+    {
+        using TestHostContext hc = new(this);
+        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        var argUtilInstanced = new Mock<ArgUtilInstanced> { CallBase = true };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("AGENT_USE_GIT_BUNDLE_URI", "true");
+            tc.Endpoints.Add(new ServiceEndpoint
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Type = Pipelines.RepositoryTypes.GitHub;
+            repository.Url = new Uri("https://github.com/contoso/myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+
+            MockGitSoureProvider gitSourceProvider = new()
+            {
+                SupportsAuthHeader = true
+            };
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
+
+            await gitSourceProvider.GetSourceAsync(
+                tc,
+                repository,
+                System.Threading.CancellationToken.None);
+
+            Assert.DoesNotContain(
+                "fetch.bundleURI=",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_AzureReposReusedFullHistory_RequestsBundleUri()
+    {
+        using TestHostContext hc = new(this);
+        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        var argUtilInstanced = new Mock<ArgUtilInstanced> { CallBase = true };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("AGENT_USE_GIT_BUNDLE_URI", "true");
+            tc.Endpoints.Add(new ServiceEndpoint
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Type = Pipelines.RepositoryTypes.Git.ToUpperInvariant();
+            repository.Url = new Uri("https://build@dev.azure.com/test/_git/myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+            Directory.CreateDirectory(
+                Path.Combine(
+                    repository.Properties.Get<string>(Pipelines.RepositoryPropertyNames.Path),
+                    ".git"));
+
+            MockGitSoureProvider gitSourceProvider = new()
+            {
+                SupportsAuthHeader = true
+            };
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(0);
+
+            await gitSourceProvider.GetSourceAsync(
+                tc,
+                repository,
+                System.Threading.CancellationToken.None);
+
+            Assert.Contains(
+                "fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/bundle-list\"",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.Contains(
+                "-c http.https://dev.azure.com/test/_git/myrepo.followRedirects=true",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.Contains(
+                "http.https://dev.azure.com/test/_git/myrepo.extraheader",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.DoesNotContain(
+                "--config-env=http.extraheader=",
                 gitSourceProvider.GitCliManager.GitFetchCalls[0]);
         }
         finally
