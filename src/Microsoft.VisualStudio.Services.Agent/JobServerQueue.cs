@@ -582,7 +582,9 @@ namespace Microsoft.VisualStudio.Services.Agent
                     if (mainTimelineRecordsUpdateErrors.Count > 0 &&
                             _bufferedRetryRecords.ContainsKey(_jobTimelineId) &&
                             _bufferedRetryRecords[_jobTimelineId] != null &&
-                            _bufferedRetryRecords[_jobTimelineId].Any(r => r.Variables.Count > 0))
+                            ContainsOutputVariables(
+                                _bufferedRetryRecords[_jobTimelineId],
+                                _jobTimelineRecordId))
                     {
                         Trace.Info("Fail to update timeline records with output variables. Throw exception to fail the job since output variables are critical to downstream jobs.");
                         throw new AggregateException(StringUtil.Loc("OutputVariablePublishFailed"), mainTimelineRecordsUpdateErrors);
@@ -593,6 +595,20 @@ namespace Microsoft.VisualStudio.Services.Agent
 
                 await Task.Delay(_delayForTimelineUpdateDequeue);
             }
+        }
+
+        internal static bool ContainsOutputVariables(
+            IEnumerable<TimelineRecord> records,
+            Guid jobTimelineRecordId)
+        {
+            return records.Any(record =>
+                record?.Variables != null &&
+                record.Variables.Keys.Any(name =>
+                    record.Id != jobTimelineRecordId ||
+                    !String.Equals(
+                            name,
+                            TaskWellKnownItems.AgentVersionTimelineVariable,
+                            StringComparison.OrdinalIgnoreCase)));
         }
 
         private List<TimelineRecord> MergeTimelineRecords(List<TimelineRecord> timelineRecords)
