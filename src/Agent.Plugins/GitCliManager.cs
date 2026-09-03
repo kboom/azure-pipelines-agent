@@ -25,6 +25,14 @@ namespace Agent.Plugins.Repository
 
     public class GitCliManager : IGitCliManager
     {
+        private static readonly Regex _httpUriTokenRegex = new Regex(
+            @"https?://\S+",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        private static readonly Regex _signedUriQueryParameterRegex = new Regex(
+            @"(?:^\?|&)sig=",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        private const string UriTrailingPunctuation = ".,;:!?)]}>'\"";
+
         private static Encoding _encoding
         {
             get => PlatformUtil.RunningOnWindows
@@ -655,7 +663,7 @@ namespace Agent.Plugins.Repository
             Version version = null;
             List<string> outputStrings = new List<string>();
             int exitCode = await ExecuteGitCommandAsync(context, workingDir, "version", null, outputStrings);
-            context.Output($"{string.Join(Environment.NewLine, outputStrings)}");
+            context.Output(SanitizeGitOutput(string.Join(Environment.NewLine, outputStrings)));
             if (exitCode == 0)
             {
                 // remove any empty line.
@@ -688,7 +696,7 @@ namespace Agent.Plugins.Repository
             Version version = null;
             List<string> outputStrings = new List<string>();
             int exitCode = await ExecuteGitCommandAsync(context, workingDir, "lfs version", null, outputStrings);
-            context.Output($"{string.Join(Environment.NewLine, outputStrings)}");
+            context.Output(SanitizeGitOutput(string.Join(Environment.NewLine, outputStrings)));
             if (exitCode == 0)
             {
                 // remove any empty line.
@@ -712,6 +720,41 @@ namespace Agent.Plugins.Repository
             return version;
         }
 
+        internal static string SanitizeGitOutput(string output)
+        {
+            return string.IsNullOrEmpty(output)
+                ? output
+                : _httpUriTokenRegex.Replace(output, RedactSignedUriToken);
+        }
+
+        private static string RedactSignedUriToken(Match match)
+        {
+            int suffixStart = match.Value.Length;
+            while (suffixStart > 0 &&
+                UriTrailingPunctuation.IndexOf(match.Value[suffixStart - 1]) >= 0)
+            {
+                suffixStart--;
+            }
+
+            string uriToken = match.Value.Substring(0, suffixStart);
+            int queryStart = uriToken.IndexOf('?');
+            if (queryStart < 0)
+            {
+                return match.Value;
+            }
+
+            int fragmentStart = uriToken.IndexOf('#', queryStart + 1);
+            string query = fragmentStart < 0
+                ? uriToken.Substring(queryStart)
+                : uriToken.Substring(queryStart, fragmentStart - queryStart);
+            if (!_signedUriQueryParameterRegex.IsMatch(query))
+            {
+                return match.Value;
+            }
+
+            return $"***{match.Value.Substring(suffixStart)}";
+        }
+
         protected virtual async Task<int> ExecuteGitCommandAsync(AgentTaskPluginExecutionContext context, string repoRoot, string command, string options, CancellationToken cancellationToken = default(CancellationToken))
         {
             string arg = StringUtil.Format($"{command} {options}").Trim();
@@ -721,12 +764,12 @@ namespace Agent.Plugins.Repository
             {
                 processInvoker.OutputDataReceived += delegate (object sender, ProcessDataReceivedEventArgs message)
                 {
-                    context.Output(message.Data);
+                    context.Output(SanitizeGitOutput(message.Data));
                 };
 
                 processInvoker.ErrorDataReceived += delegate (object sender, ProcessDataReceivedEventArgs message)
                 {
-                    context.Output(message.Data);
+                    context.Output(SanitizeGitOutput(message.Data));
                 };
 
                 return await processInvoker.ExecuteAsync(
@@ -759,7 +802,7 @@ namespace Agent.Plugins.Repository
 
                 processInvoker.ErrorDataReceived += delegate (object sender, ProcessDataReceivedEventArgs message)
                 {
-                    context.Output(message.Data);
+                    context.Output(SanitizeGitOutput(message.Data));
                 };
 
                 return await processInvoker.ExecuteAsync(
@@ -782,12 +825,12 @@ namespace Agent.Plugins.Repository
             {
                 processInvoker.OutputDataReceived += delegate (object sender, ProcessDataReceivedEventArgs message)
                 {
-                    context.Output(message.Data);
+                    context.Output(SanitizeGitOutput(message.Data));
                 };
 
                 processInvoker.ErrorDataReceived += delegate (object sender, ProcessDataReceivedEventArgs message)
                 {
-                    context.Output(message.Data);
+                    context.Output(SanitizeGitOutput(message.Data));
                 };
 
                 return await processInvoker.ExecuteAsync(
