@@ -8,7 +8,9 @@ using System.IO;
 using System;
 using Moq;
 using Agent.Plugins.Repository;
+using Agent.Sdk;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.TeamFoundation.DistributedTask.WebApi;
 using Pipelines = Microsoft.TeamFoundation.DistributedTask.Pipelines;
@@ -18,6 +20,9 @@ namespace Test.L0.Plugin.TestGitSourceProvider;
 
 public sealed class TestPluginGitSourceProviderL0
 {
+    private const string BundleListBootstrapSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD bundle-list-bootstrap=requested";
+    private const string ShallowPackfileUrisSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD shallow-packfile-uris=requested";
+    private const string ShallowUriFreeFallbackSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD shallow-uri-free-fallback=1";
     private readonly Func<TestHostContext, string> getWorkFolder = hc => hc.GetDirectory(WellKnownDirectory.Work);
     private readonly string gitPath = Path.Combine("agenthomedirectory", "externals", "git", "cmd", "git.exe");
     private readonly string ffGitPath = Path.Combine("agenthomedirectory", "externals", "ff_git", "cmd", "git.exe");
@@ -463,7 +468,8 @@ public sealed class TestPluginGitSourceProviderL0
     public async Task GetSourceAsync_ShallowPackfileUriFetchFails_RetriesWithoutPackfileUriConfiguration()
     {
         using TestHostContext hc = new(this);
-        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        var trace = new RecordingTraceWriter();
+        MockAgentTaskPluginExecutionContext tc = new(trace);
         Mock<ArgUtilInstanced> argUtilInstanced = new Mock<ArgUtilInstanced>()
         {
             CallBase = true
@@ -511,6 +517,10 @@ public sealed class TestPluginGitSourceProviderL0
             Assert.Equal(4, gitSourceProvider.GitCliManager.GitFetchCalls.Count);
             string initialFetch = gitSourceProvider.GitCliManager.GitFetchCalls[0];
             string fallbackFetch = gitSourceProvider.GitCliManager.GitFetchCalls[1];
+            Assert.Equal(
+                2,
+                gitSourceProvider.GitCliManager.GitFetchCalls.Count(
+                    call => call.Contains($",False,+{sourceVersion}:refs/remotes/origin/{sourceVersion}")));
             Assert.Contains("-c protocol.version=2 -c fetch.uriprotocols=https", initialFetch);
             Assert.DoesNotContain("protocol.version=2", fallbackFetch);
             Assert.DoesNotContain("fetch.uriprotocols=https", fallbackFetch);
@@ -523,9 +533,13 @@ public sealed class TestPluginGitSourceProviderL0
                 "http.https://dev.azure.com/test/_git/myrepo.extraheader",
                 fallbackFetch);
             Assert.DoesNotContain("--config-env=http.extraheader=", initialFetch);
-            Assert.DoesNotContain("fetch.uriprotocols=https", gitSourceProvider.GitCliManager.GitFetchCalls[2]);
+            Assert.All(
+                gitSourceProvider.GitCliManager.GitFetchCalls.Skip(2),
+                call => Assert.DoesNotContain("fetch.uriprotocols=", call));
             Assert.Contains($",True,+{sourceVersion}:refs/remotes/origin/{sourceVersion}", gitSourceProvider.GitCliManager.GitFetchCalls[3]);
-            Assert.DoesNotContain("fetch.uriprotocols=https", gitSourceProvider.GitCliManager.GitFetchCalls[3]);
+            Assert.Equal(1, trace.Messages.Count(message => message == ShallowPackfileUrisSentinel));
+            Assert.Equal(1, trace.Messages.Count(message => message == ShallowUriFreeFallbackSentinel));
+            Assert.DoesNotContain(BundleListBootstrapSentinel, trace.Messages);
         }
         finally
         {
@@ -855,7 +869,8 @@ public sealed class TestPluginGitSourceProviderL0
     public async Task GetSourceAsync_AzureReposReusedFullHistory_RequestsBundleUri()
     {
         using TestHostContext hc = new(this);
-        MockAgentTaskPluginExecutionContext tc = new(hc.GetTrace());
+        var trace = new RecordingTraceWriter();
+        MockAgentTaskPluginExecutionContext tc = new(trace);
         var argUtilInstanced = new Mock<ArgUtilInstanced> { CallBase = true };
         argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
         argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
@@ -912,10 +927,97 @@ public sealed class TestPluginGitSourceProviderL0
             Assert.DoesNotContain(
                 "--config-env=http.extraheader=",
                 gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.Equal(1, trace.Messages.Count(message => message == BundleListBootstrapSentinel));
+            Assert.DoesNotContain(ShallowPackfileUrisSentinel, trace.Messages);
+            Assert.DoesNotContain(ShallowUriFreeFallbackSentinel, trace.Messages);
         }
         finally
         {
             ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    [Fact]
+    [Trait("Level", "L0")]
+    [Trait("Category", "Plugin")]
+    [Trait("SkipOn", "darwin")]
+    [Trait("SkipOn", "linux")]
+    public async Task GetSourceAsync_BundleListFetchFails_DoesNotUseAgentFallback()
+    {
+        using TestHostContext hc = new(this);
+        var trace = new RecordingTraceWriter();
+        MockAgentTaskPluginExecutionContext tc = new(trace);
+        var argUtilInstanced = new Mock<ArgUtilInstanced> { CallBase = true };
+        argUtilInstanced.Setup(x => x.File(gitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.File(ffGitPath, "gitPath")).Callback(() => { });
+        argUtilInstanced.Setup(x => x.Directory("agentworkfolder", "agent.workfolder"));
+
+        var originalArgUtilInstance = ArgUtil.ArgUtilInstance;
+        try
+        {
+            ArgUtil.ArgUtilInstance = argUtilInstanced.Object;
+            tc.Variables.Add("agent.homedirectory", "agenthomedirectory");
+            tc.Variables.Add("agent.workfolder", "agentworkfolder");
+            tc.Variables.Add("AGENT_USE_GIT_BUNDLE_URI", "true");
+            tc.Endpoints.Add(new ServiceEndpoint
+            {
+                Name = WellKnownServiceEndpointNames.SystemVssConnection,
+                Url = new Uri("https://dev.azure.com"),
+                Authorization = new EndpointAuthorization
+                {
+                    Scheme = EndpointAuthorizationSchemes.OAuth,
+                    Parameters = { { EndpointAuthorizationParameters.AccessToken, "Test" } }
+                }
+            });
+
+            Pipelines.RepositoryResource repository = GetRepository(hc, "myrepo", "myrepo");
+            repository.Type = Pipelines.RepositoryTypes.Git.ToUpperInvariant();
+            repository.Url = new Uri("https://build@dev.azure.com/test/_git/myrepo");
+            repository.Properties.Set(Pipelines.RepositoryPropertyNames.Ref, "refs/heads/main");
+            Directory.CreateDirectory(
+                Path.Combine(
+                    repository.Properties.Get<string>(Pipelines.RepositoryPropertyNames.Path),
+                    ".git"));
+
+            MockGitSoureProvider gitSourceProvider = new()
+            {
+                SupportsAuthHeader = true
+            };
+            gitSourceProvider.GitCliManager.GitVersionResult = new Version(2, 49);
+            gitSourceProvider.GitCliManager.GitFetchExitCodes.Enqueue(1);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => gitSourceProvider.GetSourceAsync(
+                    tc,
+                    repository,
+                    System.Threading.CancellationToken.None));
+
+            Assert.Single(gitSourceProvider.GitCliManager.GitFetchCalls);
+            Assert.Contains(
+                "fetch.bundleURI=\"https://dev.azure.com/test/_git/myrepo/bundle-list\"",
+                gitSourceProvider.GitCliManager.GitFetchCalls[0]);
+            Assert.Equal(1, trace.Messages.Count(message => message == BundleListBootstrapSentinel));
+            Assert.DoesNotContain(ShallowPackfileUrisSentinel, trace.Messages);
+            Assert.DoesNotContain(ShallowUriFreeFallbackSentinel, trace.Messages);
+        }
+        finally
+        {
+            ArgUtil.ArgUtilInstance = originalArgUtilInstance;
+        }
+    }
+
+    private sealed class RecordingTraceWriter : ITraceWriter
+    {
+        public List<string> Messages { get; } = new List<string>();
+
+        public void Info(string message, string operation = "")
+        {
+            Messages.Add(message);
+        }
+
+        public void Verbose(string message, string operation = "")
+        {
+            Messages.Add(message);
         }
     }
 }

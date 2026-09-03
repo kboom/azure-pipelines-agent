@@ -229,6 +229,10 @@ namespace Agent.Plugins.Repository
         // bundle-uri bootstrap). `fetch.bundleURI` support landed in git 2.49.
         protected Version _minGitVersionSupportBundleUri = new Version(2, 49);
 
+        private const string BundleListBootstrapSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD bundle-list-bootstrap=requested";
+        private const string ShallowPackfileUrisSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD shallow-packfile-uris=requested";
+        private const string ShallowUriFreeFallbackSentinel = "AGENT_GIT_ARTIFACT_OFFLOAD shallow-uri-free-fallback=1";
+
         public abstract bool GitSupportUseAuthHeader(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager);
         public abstract bool GitLfsSupportUseAuthHeader(AgentTaskPluginExecutionContext executionContext, GitCliManager gitCommandManager);
         public abstract void RequirementCheck(AgentTaskPluginExecutionContext executionContext, Pipelines.RepositoryResource repository, GitCliManager gitCommandManager);
@@ -849,7 +853,7 @@ namespace Agent.Plugins.Repository
                     useBundleList = true;
                     additionalFetchArgs.Add(bundleUriFetchArg);
                     additionalFetchArgs.Add($"-c {repositoryConfigPrefix}.followRedirects=true");
-                    executionContext.Output($"Bootstrapping the clone from the server clone bundle ({bundleUriFetchArg}).");
+                    executionContext.Output(BundleListBootstrapSentinel);
                 }
             }
 
@@ -879,8 +883,7 @@ namespace Agent.Plugins.Repository
                 {
                     useShallowPackfileUris = true;
                     additionalFetchArgs.Add(shallowPackfileUriFetchArgs);
-                    string uriSchemes = allowHttpForDevFabric ? "HTTPS/HTTP" : "HTTPS";
-                    executionContext.Output($"Requesting {uriSchemes} packfile URIs for the depth-{fetchDepth} shallow checkout.");
+                    executionContext.Output(ShallowPackfileUrisSentinel);
                 }
             }
 
@@ -1123,7 +1126,8 @@ namespace Agent.Plugins.Repository
             if (exitCode_fetch != 0 && useShallowPackfileUris)
             {
                 retriedWithoutShallowPackfileUris = true;
-                executionContext.Warning($"Shallow packfile URI fetch failed with exit code: {exitCode_fetch}. Retrying without packfile URIs.");
+                executionContext.Warning($"Shallow packfile URI fetch failed with exit code: {exitCode_fetch}.");
+                executionContext.Output(ShallowUriFreeFallbackSentinel);
                 string fallbackFetchCommandLine = string.Join(" ", additionalFetchArgs.Where(arg => !string.Equals(arg, shallowPackfileUriFetchArgs, StringComparison.Ordinal)));
                 exitCode_fetch = await gitCommandManager.GitFetch(executionContext, targetPath, "origin", fetchDepth, additionalFetchFilterOptions, fetchTagsWithSnapshotFetch, additionalFetchSpecs, fallbackFetchCommandLine, cancellationToken);
                 additionalFetchCommandLine = fallbackFetchCommandLine;
